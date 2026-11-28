@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Điều khiển WeDo</title>
+<style>
+  :root { --bg:#f4f6fb; --card:#fff; --ink:#1d2333; --mute:#6b7385; --pri:#2f6fed; --ok:#1f9d55; --bad:#d64545; --warn:#c77700; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:600px; margin:0 auto; padding:16px; }
+  h1 { font-size:22px; margin:4px 0 12px; }
+  .card { background:var(--card); border-radius:14px; padding:14px; margin-bottom:12px; box-shadow:0 1px 3px #0001; }
+  .card h2 { font-size:15px; margin:0 0 10px; color:var(--mute); font-weight:600; }
+  button { font:inherit; font-size:17px; border:0; border-radius:12px; padding:14px 10px; cursor:pointer; background:#e8ecf5; color:var(--ink); touch-action:manipulation; }
+  button:active { transform:scale(.97); }
+  button.pri { background:var(--pri); color:#fff; width:100%; }
+  button:disabled { opacity:.35; cursor:not-allowed; }
+  .row { display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; }
+  .mau { display:grid; grid-template-columns:repeat(6,1fr); gap:8px; }
+  .mau button { height:44px; padding:0; border:2px solid #0002; }
+  #trangthai { font-weight:600; margin-top:8px; }
+  .on { color:var(--ok); } .off { color:var(--bad); } .warn { color:var(--warn); }
+  input[type=range] { width:100%; }
+  #log { font:12px/1.4 ui-monospace, Consolas, monospace; background:#11151f; color:#c9d1e3; border-radius:10px; padding:10px; height:220px; overflow:auto; white-space:pre-wrap; }
+  .cong { font-size:15px; margin:4px 0 8px; font-weight:600; }
+  .info { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; font-size:14px; }
+  .info b { color:var(--mute); font-weight:500; }
+  label.chk { display:flex; gap:8px; align-items:center; font-size:14px; color:var(--mute); margin-top:10px; }
+  .cb { font-size:14px; color:var(--mute); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Điều khiển WeDo 2.0</h1>
+
+  <div class="card">
+    <button class="pri" id="btnKetNoi">Kết nối hub</button>
+    <div id="trangthai" class="off">Chưa kết nối</div>
+  </div>
+
+  <div class="card">
+    <h2>Hub</h2>
+    <div class="info">
+      <b>Tên</b><span id="iTen">–</span>
+      <b>Pin</b><span id="iPin">–</span>
+      <b>Firmware</b><span id="iFw">–</span>
+      <b>Nút trên hub</b><span id="iNut">–</span>
+      <b>Cổng trong</b><span id="iTrong">–</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Motor — tốc độ <span id="tocdoVal">60</span>%</h2>
+    <input type="range" id="tocdo" min="1" max="100" value="60">
+    <div class="cong" id="cong1">Cổng 1: chưa rõ</div>
+    <div class="row">
+      <button data-p="1" data-d="-1">◀ Lùi</button>
+      <button data-p="1" data-d="0">■ Dừng</button>
+      <button data-p="1" data-d="1">Tiến ▶</button>
+    </div>
+    <div class="cong" id="cong2" style="margin-top:14px">Cổng 2: chưa rõ</div>
+    <div class="row">
+      <button data-p="2" data-d="-1">◀ Lùi</button>
+      <button data-p="2" data-d="0">■ Dừng</button>
+      <button data-p="2" data-d="1">Tiến ▶</button>
+    </div>
+    <label class="chk"><input type="checkbox" id="epGui"> Vẫn gửi lệnh khi hub báo cổng trống (hub có thể tự ngắt kết nối)</label>
+  </div>
+
+  <div class="card">
+    <h2>Cảm biến</h2>
+    <div class="cb" id="cb">Chưa có cảm biến nào cắm vào.</div>
+  </div>
+
+  <div class="card">
+    <h2>Đèn hub</h2>
+    <div class="mau" id="mau"></div>
+  </div>
+
+  <div class="card">
+    <h2>Nhật ký</h2>
+    <div id="log"></div>
+  </div>
+</main>
+
+<script>
+/* Trình tự chép từ LegoDeviceSDK.WinDesktop (app WeDo 2.0 chính hãng cho Windows):
+   1) nghe: nút (1526) → cổng (1527) → pin (2a19) → pin yếu (1528) → cảm biến (1560) + định dạng (1561)
+   2) chờ 500 ms → đọc tên (1524), pin, thông tin thiết bị (firmware 2a26)
+   3) motor: [cổng, 1, 1, công suất], công suất = round(35 + 0,65 × tốc độ) (firmware 1.x), ghi CÓ chờ trả lời
+   4) đèn: chế độ màu chỉ số [6,0x17,1,1] vào 1563, rồi [6,4,1,màu] vào 1565 */
+const U = x => `0000${x}-1212-efde-1523-785feabcd123`;
+const SV_HUB = U('1523'), SV_IO = U('4f0e');
+const C = { ten:U('1524'), nut:U('1526'), cong:U('1527'), pinYeu:U('1528'), camBien:U('1560'), dinhDang:U('1561'), input:U('1563'), output:U('1565') };
+const TEN = {1:'motor', 0x14:'điện áp pin', 0x15:'dòng điện', 0x16:'loa', 0x17:'đèn', 0x22:'cảm biến nghiêng', 0x23:'cảm biến khoảng cách'};
+const MAU = [[0,'#000'],[1,'#ff6fb5'],[2,'#8a3ffc'],[3,'#2f6fed'],[4,'#7cc4ff'],[5,'#19c3c3'],[6,'#1f9d55'],[7,'#ffd43b'],[8,'#ff922b'],[9,'#e03131'],[10,'#fff']];
+const BU_CONG_SUAT = 35;   // MotorPowerOffset cho firmware ≥ 1.x
+
+let dev, gatt, ch = {}, hangDoi = Promise.resolve(), cong = {}, fwMajor = 1;
+const $ = id => document.getElementById(id);
+const log = (...a) => { const el = $('log'); el.textContent += new Date().toLocaleTimeString() + '  ' + a.join(' ') + '\n'; el.scrollTop = el.scrollHeight; };
+const hex = dv => [...new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength)].map(b => b.toString(16).padStart(2,'0')).join(' ');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// Ghi tuần tự, CÓ chờ trả lời như SDK LEGO
+function ghi(ten, bytes) {
+  hangDoi = hangDoi.then(async () => {
+    const c = ch[ten]; if (!c) return;
+    try { await (c.writeValueWithResponse ? c.writeValueWithResponse(new Uint8Array(bytes)) : c.writeValue(new Uint8Array(bytes))); }
+    catch (e) { log('Lỗi ghi', ten, e.message); }
+  });
+  return hangDoi;
+}
+
+async function nghe(service, key, fn) {
+  try {
+    ch[key] = await service.getCharacteristic(typeof C[key] === 'string' ? C[key] : key);
+    ch[key].addEventListener('characteristicvaluechanged', e => fn(e.target.value));
+    await ch[key].startNotifications();
+  } catch (e) { log('Không nghe được', key, e.message); }
+}
+
+function veCong() {
+  for (const p of [1, 2]) {
+    const t = cong[p], el = $('cong' + p);
+    el.textContent = `Cổng ${p}: ` + (t === undefined ? 'trống' : (TEN[t] || 'thiết bị 0x' + t.toString(16)));
+    el.className = 'cong ' + (t === 1 ? 'on' : t === undefined ? 'warn' : '');
+    const cho = t === 1 || $('epGui').checked;
+    document.querySelectorAll(`[data-p="${p}"]`).forEach(b => b.disabled = !gatt?.connected || !cho);
+  }
+  const trong = Object.entries(cong).filter(([p]) => p > 2).map(([p, t]) => `${p}: ${TEN[t] || t}`);
+  $('iTrong').textContent = trong.join(' · ') || '–';
+  const cbs = Object.entries(cong).filter(([p, t]) => p <= 2 && (t === 0x22 || t === 0x23));
+  if (!cbs.length) $('cb').textContent = 'Chưa có cảm biến nào cắm vào.';
+}
+
+function onCong(d) {
+  log('[cổng]', hex(d));
+  const p = d.getUint8(0), cam = d.getUint8(1);
+  if (cam && d.byteLength >= 4) {
+    const t = d.getUint8(3); cong[p] = t;
+    log(`  → cổng ${p} cắm ${TEN[t] || '0x' + t.toString(16)}`);
+    // cảm biến ngoài: bật định dạng đọc (như Scratch): nghiêng mode 0 đơn vị 0, khoảng cách mode 0 đơn vị 1
+    if (p <= 2 && (t === 0x22 || t === 0x23)) ghi('input', [1, 2, p, t, 0, 1, 0, 0, 0, t === 0x23 ? 1 : 0, 1]);
+  } else { delete cong[p]; log(`  → cổng ${p} rút ra`); }
+  veCong();
+}
+
+function onCamBien(d) {
+  log('[cảm biến]', hex(d));
+  if (d.byteLength >= 3 && d.getUint8(0) !== 0x04) {
+    const p = d.getUint8(1), t = cong[p];
+    if (t === 0x23) $('cb').textContent = `Khoảng cách (cổng ${p}): ${d.getUint8(2)}`;
+    if (t === 0x22) $('cb').textContent = `Nghiêng (cổng ${p}): ${d.getUint8(2)}`;
+  }
+}
+
+async function ketNoi() {
+  if (!navigator.bluetooth) {
+    alert(!window.isSecureContext ? 'Trang chưa được coi là an toàn (cần https hoặc localhost).' : 'Trình duyệt này không có Web Bluetooth — hãy dùng Google Chrome.');
+    return;
+  }
+  try {
+    dev = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [SV_HUB] }, { namePrefix: 'LPF2' }],
+      optionalServices: [SV_HUB, SV_IO, 'battery_service', 'device_information']
+    });
+    dev.addEventListener('gattserverdisconnected', () => { $('trangthai').textContent = 'Mất kết nối — bấm Kết nối hub lại'; $('trangthai').className = 'off'; log('Mất kết nối'); cong = {}; veCong(); });
+    log('Đang kết nối', dev.name || '');
+    gatt = await dev.gatt.connect();
+    const sHub = await gatt.getPrimaryService(SV_HUB), sIo = await gatt.getPrimaryService(SV_IO);
+    let sPin = null; try { sPin = await gatt.getPrimaryService('battery_service'); } catch {}
+
+    // 1) nghe theo đúng thứ tự của SDK LEGO
+    await nghe(sHub, 'nut', d => { const b = d.getUint8(0); $('iNut').textContent = b ? 'đang bấm' : 'thả'; log('[nút hub]', b ? 'bấm' : 'thả'); });
+    await nghe(sHub, 'cong', onCong);
+    if (sPin) {
+      try { ch.pin = await sPin.getCharacteristic('battery_level'); ch.pin.addEventListener('characteristicvaluechanged', e => $('iPin').textContent = e.target.value.getUint8(0) + '%'); await ch.pin.startNotifications(); } catch (e) { log('Pin:', e.message); }
+    }
+    await nghe(sHub, 'pinYeu', d => log('[pin yếu]', hex(d)));
+    await nghe(sIo, 'camBien', onCamBien);
+    await nghe(sIo, 'dinhDang', d => log('[định dạng]', hex(d)));
+    ch.input = await sIo.getCharacteristic(C.input);
+    ch.output = await sIo.getCharacteristic(C.output);
+
+    // 2) chờ 500 ms rồi đọc tên, pin, thông tin thiết bị
+    await sleep(500);
+    try { $('iTen').textContent = new TextDecoder().decode(await (await sHub.getCharacteristic(C.ten)).readValue()); } catch {}
+    try { if (ch.pin) $('iPin').textContent = (await ch.pin.readValue()).getUint8(0) + '%'; } catch {}
+    try {
+      const sInfo = await gatt.getPrimaryService('device_information');
+      const fw = new TextDecoder().decode(await (await sInfo.getCharacteristic('firmware_revision_string')).readValue());
+      $('iFw').textContent = fw; fwMajor = parseInt(fw) || 0;
+    } catch { $('iFw').textContent = 'không đọc được (coi như 1.x)'; }
+
+    $('trangthai').textContent = 'Đã kết nối: ' + (dev.name || 'hub'); $('trangthai').className = 'on';
+    datDen(3);
+    veCong();
+    log('Sẵn sàng. Hub sẽ tự báo thiết bị cắm ở cổng 1/2. Thử bấm nút trên hub.');
+    setTimeout(() => { if (cong[1] === undefined && cong[2] === undefined) log('⚠ Sau 2 giây hub chưa báo motor ở cổng 1/2 → hub không nhận ra motor (kiểm tra đầu cắm / thử cổng kia).'); }, 2000);
+  } catch (e) { log('Lỗi:', e.message); }
+}
+
+function datDen(m) { ghi('input', [0x06, 0x17, 0x01, 0x01]); ghi('output', [0x06, 0x04, 0x01, m]); }
+
+// 3) motor như SDK LEGO
+function motor(p, tocDo) {
+  const bu = fwMajor >= 1 ? BU_CONG_SUAT : 0;
+  const a = Math.min(100, Math.abs(tocDo));
+  let cs = a === 0 ? 0 : Math.round((100 - bu) / 100 * a + bu);
+  if (tocDo < 0) cs = -cs;
+  ghi('output', [p, 0x01, 0x01, cs & 0xff]);
+  log(`Motor cổng ${p}: [${p}, 1, 1, ${cs}]`);
+}
+
+$('btnKetNoi').onclick = ketNoi;
+$('tocdo').oninput = e => $('tocdoVal').textContent = e.target.value;
+$('epGui').onchange = veCong;
+document.querySelectorAll('[data-p]').forEach(b => b.onclick = () => motor(+b.dataset.p, +b.dataset.d * +$('tocdo').value));
+for (const [m, c] of MAU) { const b = document.createElement('button'); b.style.background = c; b.title = 'Màu ' + m; b.onclick = () => datDen(m); $('mau').appendChild(b); }
+veCong();
+</script>
+</body>
+</html>
