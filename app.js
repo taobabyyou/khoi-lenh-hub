@@ -353,9 +353,10 @@ function findLoc(id) {
   }
   return null;
 }
-function save() { try { localStorage.setItem('khoilenh.cur', JSON.stringify(prog)); } catch { } }
+const cleanProg = p => { if (p?.chains) for (const c of p.chains) delete c.tok; return p; };
+function save() { try { localStorage.setItem('khoilenh.cur', JSON.stringify(prog, (k, v) => k === 'tok' ? undefined : v)); } catch { } }
 function load() {
-  try { const s = JSON.parse(localStorage.getItem('khoilenh.cur')); if (s && s.chains) { prog = s; activeChainId = prog.chains[0]?.id || null; return; } } catch { }
+  try { const s = JSON.parse(localStorage.getItem('khoilenh.cur')); if (s && s.chains) { prog = cleanProg(s); activeChainId = prog.chains[0]?.id || null; return; } } catch { }
   prog = example(0);
   activeChainId = prog.chains[0]?.id || null;
 }
@@ -791,7 +792,9 @@ function runChain(chain) {
     try { const rows = chain.blocks; await execRow(B[rows[0]?.t]?.start ? rows.slice(1) : rows, tok); }
     catch (e) { if (e !== STOP) { console.error(e); toast('Lỗi: ' + e.message); } }
     finally {
-      runs.delete(tok); chain.tok = null; head()?.classList.remove('run');
+      runs.delete(tok);
+      if (chain.tok === tok) chain.tok = null;
+      head()?.classList.remove('run');
       stage.querySelectorAll(`[data-chain="${chain.id}"] .run`).forEach(el => el.classList.remove('run'));
       if (!runs.size && wake) { wake.release().catch(() => { }); wake = null; }
     }
@@ -799,10 +802,16 @@ function runChain(chain) {
 }
 function stopChain(chain) {
   if (!chain?.tok) return;
-  chain.tok.stopped = true;
-  if (runs.size <= 1) { motor.on = false; applyMotor(); }
+  const tok = chain.tok;
+  tok.stopped = true;
+  runs.delete(tok);
+  chain.tok = null;
+  stage.querySelectorAll(`[data-chain="${chain.id}"] .run`).forEach(el => el.classList.remove('run'));
+  if (!runs.size) { motor.on = false; applyMotor(); }
 }
 function runStarts() {
+  if (runs.size || prog.chains.some(c => c.tok)) stopAll();
+  hub.lastMotor = {};
   const s = prog.chains.filter(c => c.blocks[0]?.t === 'start');
   if (s.length) { s.forEach(runChain); return; }
   const loose = prog.chains.filter(c => !B[c.blocks[0]?.t]?.start && c.blocks.length);
@@ -810,8 +819,10 @@ function runStarts() {
   else toast('Chưa có khối ▶ Bắt đầu');
 }
 function stopAll() {
-  for (const c of prog.chains) if (c.tok) c.tok.stopped = true;
-  runs.forEach(t => t.stopped = true); motor.on = false; applyMotor();
+  for (const c of prog.chains) { if (c.tok) c.tok.stopped = true; c.tok = null; }
+  runs.forEach(t => t.stopped = true);
+  runs.clear();
+  motor.on = false; applyMotor();
   stage.querySelectorAll('.run').forEach(e => e.classList.remove('run'));
 }
 function sendMsg(m) { prog.chains.filter(c => c.blocks[0]?.t === 'start_msg' && String(c.blocks[0].v).toUpperCase() === m.toUpperCase()).forEach(runChain); }
@@ -957,7 +968,7 @@ function menuSheet() {
   const names = Object.keys(projects);
   if (names.length) box.appendChild(mk('p', 'hint', 'Đã lưu:'));
   names.forEach(n => {
-    const b = btn(`📄 ${esc(n)}`, () => { stopAll(); prog = JSON.parse(JSON.stringify(projects[n])); activeChainId = prog.chains[0]?.id || null; closeSheet(); fit(); });
+    const b = btn(`📄 ${esc(n)}`, () => { stopAll(); prog = cleanProg(JSON.parse(JSON.stringify(projects[n]))); activeChainId = prog.chains[0]?.id || null; closeSheet(); fit(); });
     const del = mk('span', '', '🗑'); del.style.marginLeft = 'auto'; del.style.padding = '6px';
     del.onclick = e => { e.stopPropagation(); if (confirm('Xoá «' + n + '»?')) { delete projects[n]; saveProjects(); menuSheet(); } };
     b.appendChild(del);
