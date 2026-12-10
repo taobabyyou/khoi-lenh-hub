@@ -730,7 +730,7 @@ function condFn(i) {
 
 async function exec(b, t) {
   switch (b.t) {
-    case 'motor_power': motor.power = clamp(numVal(b), 0, 10); if (motor.on) applyMotor(); else { sim.motorPower = motor.power; updateSimUI(); } break;
+    case 'motor_power': motor.power = clamp(numVal(b), 0, 10); motor.on = motor.power > 0; applyMotor(); break;
     case 'motor_for': motor.on = true; applyMotor(); await waitMs(numVal(b) * 1000, t); motor.on = false; applyMotor(); break;
     case 'motor_off': motor.on = false; applyMotor(); break;
     case 'motor_cw': motor.dir = 1; motor.on = true; applyMotor(); break;
