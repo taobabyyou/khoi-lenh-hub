@@ -107,7 +107,15 @@ const MOTIONS = { near: ['Vật lại gần', 'gần'], far: ['Vật ra xa', 'xa
 
 /* =================== Âm thanh (tự tổng hợp) =================== */
 let AC = null;
-const audio = () => { if (!AC) AC = new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === 'suspended') AC.resume(); return AC; };
+const audio = () => {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    if (!AC) AC = new Ctx();
+    if (AC.state === 'suspended') AC.resume().catch(() => { });
+    return AC;
+  } catch { return null; }
+};
 function tone(t0, f0, f1, dur, type = 'sine', vol = .3) {
   const ac = audio(), o = ac.createOscillator(), g = ac.createGain();
   o.type = type; o.frequency.setValueAtTime(f0, t0); if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t0 + dur);
@@ -131,15 +139,21 @@ const SOUNDS = {
   9: ['Động cơ', 1, t => tone(t, 55, 95, 1, 'sawtooth', .18)],
   10: ['Ta-da', .95, t => [523, 659, 784, 1047].forEach((f, i) => tone(t + i * .12, f, f, i === 3 ? .55 : .14, 'triangle', .25))],
 };
-function playSound(n) { const s = SOUNDS[clamp(Math.round(n) || 1, 1, 10)]; s[2](audio().currentTime + .02); return s[1] * 1000; }
+function playSound(n) {
+  const s = SOUNDS[clamp(Math.round(n) || 1, 1, 10)];
+  try { const ac = audio(); if (ac) s[2](ac.currentTime + .02); } catch { }
+  return s[1] * 1000;
+}
 
 /* =================== Micro =================== */
 const mic = {
   an: null, buf: null, starting: null,
   start() {
     if (this.an || this.starting) return this.starting;
+    if (!navigator.mediaDevices?.getUserMedia) { toast('Thiết bị / trình duyệt không mở được micro'); return Promise.resolve(); }
     this.starting = navigator.mediaDevices.getUserMedia({ audio: true }).then(s => {
-      const ac = audio(), src = ac.createMediaStreamSource(s); this.an = ac.createAnalyser(); this.an.fftSize = 1024; src.connect(this.an); this.buf = new Float32Array(1024);
+      const ac = audio(); if (!ac) return;
+      const src = ac.createMediaStreamSource(s); this.an = ac.createAnalyser(); this.an.fftSize = 1024; src.connect(this.an); this.buf = new Float32Array(1024);
     }).catch(() => toast('Không mở được micro'));
     return this.starting;
   },
@@ -228,6 +242,7 @@ const hub = {
     if (this.lastLight === m) return;
     this.lastLight = m;
     if (!this.lightReady) { this.lightReady = true; this.write('input', [6, 0x17, 1, 1]); }
+    this.note(`[gửi] đèn hub: ${m}`);
     this.write('output', [6, 4, 1, m]);
   },
   hasType(t) { return Object.values(this.ports).includes(t); },
@@ -731,10 +746,10 @@ function condFn(i) {
 async function exec(b, t) {
   switch (b.t) {
     case 'motor_power': motor.power = clamp(numVal(b), 0, 10); motor.on = motor.power > 0; applyMotor(); break;
-    case 'motor_for': motor.on = true; applyMotor(); await waitMs(numVal(b) * 1000, t); motor.on = false; applyMotor(); break;
+    case 'motor_for': if (motor.power <= 0) motor.power = 8; motor.on = true; applyMotor(); await waitMs(numVal(b) * 1000, t); motor.on = false; applyMotor(); break;
     case 'motor_off': motor.on = false; applyMotor(); break;
-    case 'motor_cw': motor.dir = 1; motor.on = true; applyMotor(); break;
-    case 'motor_ccw': motor.dir = -1; motor.on = true; applyMotor(); break;
+    case 'motor_cw': if (motor.power <= 0) motor.power = 8; motor.dir = 1; motor.on = true; applyMotor(); break;
+    case 'motor_ccw': if (motor.power <= 0) motor.power = 8; motor.dir = -1; motor.on = true; applyMotor(); break;
     case 'light': hub.light(numVal(b)); break;
     case 'sound': await waitMs(playSound(numVal(b)), t); break;
     case 'bg': disp.vis = true; disp.bg = clamp(Math.round(numVal(b)), 1, 8); drawDisp(); break;
@@ -787,7 +802,13 @@ function stopChain(chain) {
   chain.tok.stopped = true;
   if (runs.size <= 1) { motor.on = false; applyMotor(); }
 }
-function runStarts() { const s = prog.chains.filter(c => c.blocks[0]?.t === 'start'); if (!s.length) toast('Chưa có khối ▶ Bắt đầu'); s.forEach(runChain); }
+function runStarts() {
+  const s = prog.chains.filter(c => c.blocks[0]?.t === 'start');
+  if (s.length) { s.forEach(runChain); return; }
+  const loose = prog.chains.filter(c => !B[c.blocks[0]?.t]?.start && c.blocks.length);
+  if (loose.length) loose.forEach(runChain);
+  else toast('Chưa có khối ▶ Bắt đầu');
+}
 function stopAll() {
   for (const c of prog.chains) if (c.tok) c.tok.stopped = true;
   runs.forEach(t => t.stopped = true); motor.on = false; applyMotor();
