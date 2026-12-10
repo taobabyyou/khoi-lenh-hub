@@ -202,14 +202,15 @@ const hub = {
     return this.q;
   },
   portMode: (() => { try { return localStorage.getItem('khoilenh.portMode') || 'auto'; } catch { return 'auto'; } })(),
-  // Cổng motor: chọn tay, hoặc tự nhận theo tin báo cổng. Hub không gửi tin báo cổng nào (gặp trên Chrome Windows) thì coi như cổng 1.
+  // Cổng motor: chọn tay, hoặc tự nhận theo tin báo cổng. Nếu hub không báo mã motor (1) thì vẫn gửi tới cổng 1/2 không cắm cảm biến.
   motorPorts() {
     if (this.portMode === '1') return [1];
     if (this.portMode === '2') return [2];
     if (this.portMode === '12') return [1, 2];
     const p = Object.keys(this.ports).filter(k => this.ports[k] === 1).map(Number);
     if (p.length) return p;
-    return this.portMsgs === 0 ? [1] : [];
+    const open = [1, 2].filter(k => this.ports[k] !== 0x22 && this.ports[k] !== 0x23);
+    return open.length ? open : [1, 2];
   },
   setMotor(speed) {   // -100..100
     const a = Math.min(100, Math.abs(speed)), bu = this.fwMajor >= 1 ? 35 : 0;
@@ -268,8 +269,8 @@ async function hubConnect() {
       if (!hub.ports[1] && !hub.ports[2]) { hub.note('Chưa thấy gì ở cổng 1 và 2 → quét lại cổng'); await rescanPorts(); }
       setTimeout(() => {
         if (!hub.on) return;
-        if (!hub.portMsgs) { hub.note('Hub không gửi tin báo cổng → coi như motor ở cổng 1 (đổi được trong bảng Hub)'); }
-        else if (!hub.motorPorts().length && !hub.hasType(0x22) && !hub.hasType(0x23)) toast('Cổng 1 và cổng 2 trống — rút motor ra cắm lại');
+        if (!hub.portMsgs) { hub.note('Hub không gửi tin báo cổng → tự gửi lệnh motor cả cổng 1 và 2'); }
+        else if (!Object.values(hub.ports).includes(1)) { hub.note('Hub chưa báo mã motor → vẫn gửi lệnh motor tới cổng không cắm cảm biến'); }
       }, 1500);
     }, 1500);
     refreshHubSheet();
@@ -893,15 +894,15 @@ function refreshHubSheet() {
   if (hub.on) {
     const scan = mk('button', 'act sub', '↻ Quét lại cổng'); scan.onclick = rescanPorts; box.appendChild(scan);
     const r = mk('div', 'row3');
-    [['◀', -1], ['■', 0], ['▶', 1]].forEach(([s, dir]) => { const b = mk('button', 'opt', s); b.onclick = () => { if (dir === 0) { motor.on = false; } else { motor.dir = dir; motor.on = true; } if (!hub.motorPorts().length) toast('Hub chưa thấy motor ở cổng 1/2'); applyMotor(); }; r.appendChild(b); });
+    [['◀', -1], ['■', 0], ['▶', 1]].forEach(([s, dir]) => { const b = mk('button', 'opt', s); b.onclick = () => { if (dir === 0) { motor.on = false; } else { motor.dir = dir; motor.on = true; } applyMotor(); }; r.appendChild(b); });
     box.appendChild(mk('p', 'hint', 'Thử motor nhanh:')); box.appendChild(r);
-    box.appendChild(mk('p', 'hint', 'Motor ở cổng (gửi lệnh vào cổng trống có thể làm hub tự ngắt):'));
+    box.appendChild(mk('p', 'hint', 'Motor ở cổng (chọn «Tự nhận» sẽ tự gửi cả cổng 1 & 2 nếu hub chưa báo mã motor):'));
     box.appendChild(choiceGrid([['auto', 'Tự nhận'], ['1', 'Cổng 1'], ['2', 'Cổng 2'], ['12', 'Cả hai']], hub.portMode, v => {
       hub.portMode = v; try { localStorage.setItem('khoilenh.portMode', v); } catch { }
       if (hub.on) for (const p of [1, 2]) hub.write('output', [p, 1, 1, 0]);   // dừng cả hai cổng trước khi đổi
       hub.lastMotor = {}; if (motor.on) applyMotor();
     }));
-    if (hub.portMode === 'auto' && !hub.portMsgs) box.appendChild(mk('p', 'hint', 'Hub chưa gửi tin báo cổng nào, nên app đang coi motor ở cổng 1.'));
+    if (hub.portMode === 'auto' && !Object.values(hub.ports).includes(1)) box.appendChild(mk('p', 'hint', 'Hub chưa báo mã motor — app vẫn gửi lệnh motor tới cổng 1/2 (không chặn).'));
     const off = mk('button', 'act sub', 'Ngắt kết nối'); off.onclick = hubDisconnect; box.appendChild(off);
   } else { const on = mk('button', 'act', 'Kết nối hub'); on.onclick = hubConnect; box.appendChild(on); }
   if (hub.log.length) {
